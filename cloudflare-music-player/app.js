@@ -13,6 +13,7 @@ class MusicPlayer {
         this.queue = [];
         this.playlists = JSON.parse(localStorage.getItem('playlists')) || [];
         this.likedTracks = JSON.parse(localStorage.getItem('likedTracks')) || [];
+        this.searchResults = []; // Store search results for playback
         
         // Sample data for demonstration (YouTube video IDs)
         this.recommendedTracks = [
@@ -59,6 +60,7 @@ class MusicPlayer {
     }
 
     createPlayer() {
+        // Main audio player (hidden)
         this.player = new YT.Player('youtubePlayer', {
             height: '0',
             width: '0',
@@ -72,6 +74,27 @@ class MusicPlayer {
                 onStateChange: (event) => this.onPlayerStateChange(event)
             }
         });
+        
+        // Background video player (mini player style on background)
+        this.backgroundPlayer = new YT.Player('backgroundVideoPlayer', {
+            height: '100%',
+            width: '100%',
+            playerVars: {
+                autoplay: 0,
+                controls: 0,
+                modestbranding: 1,
+                showinfo: 0,
+                rel: 0,
+                iv_load_policy: 3 // Hide annotations
+            },
+            events: {
+                onReady: (event) => this.onBackgroundPlayerReady(event)
+            }
+        });
+    }
+    
+    onBackgroundPlayerReady(event) {
+        // Background player is ready but stays synced with main player
     }
 
     onPlayerReady(event) {
@@ -229,21 +252,87 @@ class MusicPlayer {
         document.getElementById('searchTitle').textContent = `Результати для "${query}"`;
         this.switchView('searchResults');
 
-        // Using YouTube Data API would require a backend key
-        // For demo, we'll use a simple search simulation with predefined tracks
-        const results = [...this.recommendedTracks, ...this.trendingTracks]
-            .filter(track => 
-                track.title.toLowerCase().includes(query.toLowerCase()) ||
-                track.artist.toLowerCase().includes(query.toLowerCase())
-            );
-
         const container = document.getElementById('searchResults');
-        if (results.length === 0) {
-            container.innerHTML = '<p style="color: var(--text-secondary);">Нічого не знайдено. Спробуйте інший запит.</p>';
-            return;
-        }
+        container.innerHTML = '<p style="color: var(--text-secondary);">Пошук...</p>';
 
-        container.innerHTML = results.map((track, index) => this.createTrackRow(track, index)).join('');
+        try {
+            // Using YouTube embedded search API through oembed and public endpoints
+            const results = await this.searchYouTube(query);
+            this.searchResults = results; // Store for playback
+            
+            if (results.length === 0) {
+                container.innerHTML = '<p style="color: var(--text-secondary);">Нічого не знайдено. Спробуйте інший запит.</p>';
+                return;
+            }
+
+            container.innerHTML = results.map((track, index) => this.createTrackRow(track, index)).join('');
+        } catch (error) {
+            console.error('Search error:', error);
+            container.innerHTML = '<p style="color: var(--text-secondary);">Помилка пошуку. Спробуйте пізніше.</p>';
+        }
+    }
+
+    async searchYouTube(query) {
+        // Method 1: Using YouTube's internal search endpoint (works without API key)
+        // This uses the same endpoint that YouTube's frontend uses
+        const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+        
+        // We'll use a CORS proxy to fetch the page
+        const corsProxy = 'https://api.allorigins.win/raw?url=';
+        
+        try {
+            const response = await fetch(corsProxy + encodeURIComponent(searchUrl));
+            const html = await response.text();
+            
+            // Extract video IDs from the HTML using regex
+            const videoIdRegex = /\/watch\?v=([a-zA-Z0-9_-]{11})/g;
+            const videoIds = new Set();
+            let match;
+            
+            while ((match = videoIdRegex.exec(html)) !== null) {
+                videoIds.add(match[1]);
+            }
+            
+            // Convert to array and limit to 20 results
+            const uniqueIds = Array.from(videoIds).slice(0, 20);
+            
+            // Fetch video details using oEmbed API (no auth required)
+            const tracks = await Promise.all(
+                uniqueIds.map(async (id) => {
+                    try {
+                        const oembedUrl = `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${id}&format=json`;
+                        const oembedResponse = await fetch(corsProxy + encodeURIComponent(oembedUrl));
+                        const data = await oembedResponse.json();
+                        
+                        return {
+                            id: id,
+                            title: data.title || 'Unknown',
+                            artist: data.author_name || 'Unknown Artist',
+                            duration: '0:00',
+                            thumbnail: `https://img.youtube.com/vi/${id}/maxresdefault.jpg`
+                        };
+                    } catch (e) {
+                        return {
+                            id: id,
+                            title: 'Video ' + id,
+                            artist: 'Unknown',
+                            duration: '0:00',
+                            thumbnail: `https://img.youtube.com/vi/${id}/maxresdefault.jpg`
+                        };
+                    }
+                })
+            );
+            
+            return tracks.filter(t => t.id);
+        } catch (error) {
+            console.error('YouTube search failed:', error);
+            // Fallback to local search
+            return [...this.recommendedTracks, ...this.trendingTracks]
+                .filter(track => 
+                    track.title.toLowerCase().includes(query.toLowerCase()) ||
+                    track.artist.toLowerCase().includes(query.toLowerCase())
+                );
+        }
     }
 
     playTrack(videoId, index, queueType) {
@@ -252,16 +341,24 @@ class MusicPlayer {
             queue = this.recommendedTracks;
         } else if (queueType === 'trending') {
             queue = this.trendingTracks;
-        } else {
+        } else if (typeof queueType === 'number') {
             queue = this.playlists[queueType].tracks;
+        } else {
+            queue = this.searchResults || [];
         }
 
         this.queue = queue;
         this.currentTrackIndex = index;
         const track = queue[index];
 
+        // Load video in main player (audio)
         if (this.player && this.player.loadVideoById) {
             this.player.loadVideoById(videoId);
+        }
+        
+        // Load video in background player (visual mini player effect)
+        if (this.backgroundPlayer && this.backgroundPlayer.loadVideoById) {
+            this.backgroundPlayer.loadVideoById(videoId);
         }
 
         this.updateNowPlaying(track);
@@ -271,6 +368,10 @@ class MusicPlayer {
         const track = this.queue[this.currentTrackIndex];
         if (this.player && this.player.loadVideoById) {
             this.player.loadVideoById(track.id);
+        }
+        // Sync background player
+        if (this.backgroundPlayer && this.backgroundPlayer.loadVideoById) {
+            this.backgroundPlayer.loadVideoById(track.id);
         }
     }
 

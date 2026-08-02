@@ -172,8 +172,13 @@
         </footer>
     </div>
 
-    <!-- Hidden YouTube iframe -->
-    <div id="youtubePlayer" style="display: none;"></div>
+    <!-- Hidden YouTube iframe for background playback -->
+    <div id="youtubePlayer" style="position: fixed; bottom: 0; right: 0; width: 1px; height: 1px; opacity: 0.01; pointer-events: none;"></div>
+    
+    <!-- Background video container (mini player style) -->
+    <div id="backgroundVideoContainer" style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: -1; opacity: 0.15; pointer-events: none; overflow: hidden;">
+        <div id="backgroundVideoPlayer"></div>
+    </div>
 
     <!-- Modal for creating playlist -->
     <div id="playlistModal" class="modal">
