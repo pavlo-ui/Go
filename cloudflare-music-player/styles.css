@@ -688,6 +688,18 @@ body {
     background: #404040;
 }
 
+/* Background Video Container - Mini Player Style */
+#backgroundVideoContainer {
+    filter: blur(20px) brightness(0.3);
+    transition: opacity 0.5s ease;
+}
+
+#backgroundVideoContainer iframe {
+    width: 100% !important;
+    height: 100% !important;
+    object-fit: cover;
+}
+
 /* Responsive */
 @media (max-width: 1024px) {
     .sidebar {
